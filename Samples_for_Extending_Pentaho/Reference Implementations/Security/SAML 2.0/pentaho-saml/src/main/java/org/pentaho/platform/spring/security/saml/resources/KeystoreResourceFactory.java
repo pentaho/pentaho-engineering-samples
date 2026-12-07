@@ -15,6 +15,9 @@ public class KeystoreResourceFactory {
 
   private static final Logger logger = LoggerFactory.getLogger( KeystoreResourceFactory.class );
 
+  // public spring-security-saml sample keystore shipped inside this plugin's jar
+  private static final String BUNDLED_KEYSTORE = "security/keystore.jks";
+
   private Map<String, String> resourceMap = new HashMap<String, String>();
 
   // if resourceMap is empty, we apply this fallback resource ( contained in the bundle's classpath )
@@ -95,8 +98,8 @@ public class KeystoreResourceFactory {
     }
 
     if ( isBundledKeystore( resource ) ) {
-      logger.error( "The SAML keystore in use is the sample keystore bundled with this plugin ( '"
-          + getClasspathResourceFallback() + "' ). Its private keys and passwords are publicly known. "
+      logger.error( "The SAML keystore in use is the sample keystore bundled with this plugin ( '/" + BUNDLED_KEYSTORE
+          + "' ). Its private keys and passwords are publicly known. "
           + "Configure saml.keystore.url, saml.keystore.filesystem or saml.keystore.classpath with your own keystore." );
     }
 
@@ -104,12 +107,9 @@ public class KeystoreResourceFactory {
   }
 
   protected boolean isBundledKeystore( Resource resource ) {
-    if ( !( resource instanceof org.springframework.core.io.ClassPathResource ) || getClasspathResourceFallback() == null ) {
-      return false;
-    }
     // ClassPathResource strips the leading '/'
-    String bundled = new org.springframework.core.io.ClassPathResource( getClasspathResourceFallback() ).getPath();
-    return bundled.equals( ( (org.springframework.core.io.ClassPathResource) resource ).getPath() );
+    return resource instanceof org.springframework.core.io.ClassPathResource
+        && BUNDLED_KEYSTORE.equals( ( (org.springframework.core.io.ClassPathResource) resource ).getPath() );
   }
 
 
