@@ -18,6 +18,9 @@ import org.mockito.MockedStatic;
 import org.opensaml.saml2.core.NameID;
 import org.pentaho.platform.spring.security.saml.PentahoSamlUserDetailsService;
 import org.pentaho.platform.spring.security.saml.Utils;
+import org.springframework.security.authentication.AccountExpiredException;
+import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.LockedException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -103,13 +106,57 @@ public class PentahoSamlUserDetailsServiceTest {
   }
 
   @Test
-  public void lockedAccountStaysLocked() {
+  public void lockedDisabledOrExpiredAccountsCannotLogInThroughSaml() {
+    when( authorizationProvider.loadUserByUsername( "locked" ) ).thenReturn(
+      new User( "locked", "pw", true, true, true, false, Collections.emptyList() ) );
+    when( authorizationProvider.loadUserByUsername( "disabled" ) ).thenReturn(
+      new User( "disabled", "pw", false, true, true, true, Collections.emptyList() ) );
+    when( authorizationProvider.loadUserByUsername( "expired" ) ).thenReturn(
+      new User( "expired", "pw", true, false, true, true, Collections.emptyList() ) );
+
+    assertThrows( LockedException.class, () -> service.loadUserBySAML( credential( "locked" ) ) );
+    assertThrows( DisabledException.class, () -> service.loadUserBySAML( credential( "disabled" ) ) );
+    assertThrows( AccountExpiredException.class, () -> service.loadUserBySAML( credential( "expired" ) ) );
+  }
+
+  @Test
+  public void accountStatusIsPreservedOutsideOfSamlLogin() {
     when( authorizationProvider.loadUserByUsername( "locked" ) ).thenReturn(
       new User( "locked", "pw", true, true, true, false, Collections.emptyList() ) );
 
-    UserDetails user = (UserDetails) service.loadUserBySAML( credential( "locked" ) );
+    assertFalse( service.loadUserByUsername( "locked" ).isAccountNonLocked() );
+  }
 
-    assertFalse( user.isAccountNonLocked() );
+  @Test
+  public void aliasResolvingToAReservedAccountCannotLogInThroughSaml() {
+    when( authorizationProvider.loadUserByUsername( "administrator-alias" ) ).thenReturn(
+      new User( "admin", "pw", Collections.emptyList() ) );
+
+    assertThrows( UsernameNotFoundException.class,
+      () -> service.loadUserBySAML( credential( "administrator-alias" ) ) );
+  }
+
+  @Test
+  public void tenantQualifiedReservedUsernamesCannotLogInThroughSaml() {
+    assertThrows( UsernameNotFoundException.class,
+      () -> service.loadUserBySAML( credential( "admin-/pentaho/tenant0" ) ) );
+    assertThrows( UsernameNotFoundException.class,
+      () -> service.loadUserBySAML( credential( "admin_/pentaho/tenant0" ) ) );
+  }
+
+  @Test
+  public void samlUserDetailsServiceResultIsCheckedToo() {
+    UserDetailsService samlProvider =
+      mock( UserDetailsService.class, withSettings().extraInterfaces( SAMLUserDetailsService.class ) );
+    service.setUserDetailsService( samlProvider );
+
+    when( ( (SAMLUserDetailsService) samlProvider ).loadUserBySAML( any() ) ).thenReturn(
+      new User( "admin", "pw", Collections.emptyList() ) );
+    assertThrows( UsernameNotFoundException.class, () -> service.loadUserBySAML( credential( "jdoe" ) ) );
+
+    when( ( (SAMLUserDetailsService) samlProvider ).loadUserBySAML( any() ) ).thenReturn(
+      new User( "jdoe", "pw", true, true, true, false, Collections.emptyList() ) );
+    assertThrows( LockedException.class, () -> service.loadUserBySAML( credential( "jdoe" ) ) );
   }
 
   @Test

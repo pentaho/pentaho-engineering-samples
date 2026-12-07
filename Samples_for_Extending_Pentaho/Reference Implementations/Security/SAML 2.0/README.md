@@ -27,5 +27,6 @@ The behaviour below is enforced by the plugin; the related settings live in `pen
 * Each Assertion can be used only once (tracked in memory, per server node).
 * `saml.valid.response.interval.in.secs` (default `120`) is the clock skew tolerated on SAML time checks. Keep it small.
 * `saml.idp.unsolicited.response.enabled` (default `false`): set to `true` only when using IdP-initiated SSO.
-* `saml.reserved.usernames` (default `admin,system,super,pentahoRepoAdmin`): local accounts that cannot be logged into through SAML.
+* `saml.reserved.usernames` (default `admin,system,super,pentahoRepoAdmin`): local accounts that cannot be logged into through SAML, whether named directly by the NameID or resolved from it (aliases, tenant-qualified names).
+* Local accounts that are disabled, locked or expired cannot log in through SAML.
 * The keystore bundled in the jar (`/security/keystore.jks`) is the public spring-security-saml sample keystore. Use your own keystore (`saml.keystore.*`) for any real deployment; the plugin logs an error while the bundled one is in use.

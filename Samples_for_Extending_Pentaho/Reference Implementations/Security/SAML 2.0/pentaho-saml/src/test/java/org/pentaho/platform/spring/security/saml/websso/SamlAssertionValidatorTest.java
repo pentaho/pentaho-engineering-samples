@@ -21,6 +21,7 @@ import org.opensaml.saml2.metadata.SPSSODescriptor;
 import org.opensaml.xml.signature.Signature;
 import org.springframework.security.saml.context.SAMLMessageContext;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -90,6 +91,21 @@ public class SamlAssertionValidatorTest {
   public void assertionWithoutIdIsRejected() {
     assertThrows( SAMLException.class,
       () -> validator.verifyNotReplayed( assertion( "idp", null, now ), ACCEPTANCE_SECS ) );
+  }
+
+  @Test
+  public void expiredIdsArePurgedPeriodicallyRatherThanOnEveryAssertion() throws Exception {
+    long start = now;
+    validator.verifyNotReplayed( assertion( "idp", "id-1", start ), 1 );
+    validator.verifyNotReplayed( assertion( "idp", "id-2", start ), 1 );
+
+    now = start + 5_000; // both expired, but the purge interval has not elapsed
+    validator.verifyNotReplayed( assertion( "idp", "id-3", now ), 1 );
+    assertEquals( 3, validator.size() );
+
+    now = start + 61_000;
+    validator.verifyNotReplayed( assertion( "idp", "id-4", now ), 1 );
+    assertEquals( 1, validator.size() );
   }
 
   @Test

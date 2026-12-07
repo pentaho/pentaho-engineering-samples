@@ -19,6 +19,7 @@ import org.springframework.security.saml.context.SAMLMessageContext;
 
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Security checks applied to every SAML assertion used to authenticate a user, on top of the ones performed by
@@ -34,7 +35,11 @@ import java.util.concurrent.ConcurrentMap;
  */
 public class SamlAssertionValidator {
 
+  // expired ids are purged at most this often, so a login does not pay for a full scan of the cache
+  private static final long PURGE_INTERVAL_MILLIS = 60_000L;
+
   private final ConcurrentMap<String, Long> usedAssertions = new ConcurrentHashMap<>();
+  private final AtomicLong nextPurge = new AtomicLong();
 
   public void verifySigned( Signature assertionSignature, SAMLMessageContext context ) throws SAMLException {
     if ( assertionSignature == null && !context.isInboundSAMLMessageAuthenticated() ) {
@@ -61,10 +66,30 @@ public class SamlAssertionValidator {
     DateTime issueInstant = assertion.getIssueInstant();
     long expiry = ( issueInstant != null ? issueInstant.getMillis() : now ) + acceptanceInSecs * 1000L;
 
-    usedAssertions.values().removeIf( expiresAt -> expiresAt < now );
-    if ( usedAssertions.putIfAbsent( key, expiry ) != null ) {
+    purgeExpired( now );
+
+    boolean[] replayed = { false };
+    usedAssertions.compute( key, ( k, usedUntil ) -> {
+      if ( usedUntil != null && usedUntil >= now ) {
+        replayed[ 0 ] = true;
+        return usedUntil;
+      }
+      return expiry;
+    } );
+    if ( replayed[ 0 ] ) {
       throw new SAMLException( "Assertion " + id + " has already been used" );
     }
+  }
+
+  private void purgeExpired( long now ) {
+    long scheduled = nextPurge.get();
+    if ( now >= scheduled && nextPurge.compareAndSet( scheduled, now + PURGE_INTERVAL_MILLIS ) ) {
+      usedAssertions.values().removeIf( usedUntil -> usedUntil < now );
+    }
+  }
+
+  int size() {
+    return usedAssertions.size();
   }
 
   protected long now() {
