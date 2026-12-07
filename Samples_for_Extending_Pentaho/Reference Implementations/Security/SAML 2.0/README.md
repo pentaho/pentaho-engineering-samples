@@ -18,3 +18,14 @@ $ mvn clean package
 
 This will build, unit test, and package the whole project (all of the sub-modules). The resulting pentaho-saml-sample-<BUILD-VERSION>
 artifact will be generated in: ```./pentaho-saml-assembly/target```
+
+#### Security settings
+
+The behaviour below is enforced by the plugin; the related settings live in `pentaho.saml.cfg`:
+
+* The SAML Response or Assertion sent by the IdP must be signed, whatever the `WantAssertionsSigned` flag of the SP metadata. Make sure your IdP signs them.
+* Each Assertion can be used only once (tracked in memory, per server node).
+* `saml.valid.response.interval.in.secs` (default `120`) is the clock skew tolerated on SAML time checks. Keep it small.
+* `saml.idp.unsolicited.response.enabled` (default `false`): set to `true` only when using IdP-initiated SSO.
+* `saml.reserved.usernames` (default `admin,system,super,pentahoRepoAdmin`): local accounts that cannot be logged into through SAML.
+* The keystore bundled in the jar (`/security/keystore.jks`) is the public spring-security-saml sample keystore. Use your own keystore (`saml.keystore.*`) for any real deployment; the plugin logs an error while the bundled one is in use.

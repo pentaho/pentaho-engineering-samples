@@ -27,6 +27,8 @@ public class PentahoSamlUserDetailsService implements SAMLUserDetailsService, Us
 
   private static final String PROVIDER_NAME = "providerName";
 
+  public static final String DEFAULT_RESERVED_USERNAMES = "admin,system,super,pentahoRepoAdmin";
+
   private UserDetailsService userDetailsService;
   private String selectedAuthorizationProvider;
 
@@ -34,6 +36,9 @@ public class PentahoSamlUserDetailsService implements SAMLUserDetailsService, Us
   private PentahoSamlNativeUserDetailsService samlUserDetailsService;
   private String samlId;
   private boolean createDetailsOnUsernameNotFoundException = false;
+
+  // Local accounts that must never be reachable through a SAML NameID ( compared case-insensitively )
+  private Set<String> reservedUsernames = toUsernameSet( DEFAULT_RESERVED_USERNAMES );
 
   public PentahoSamlUserDetailsService( UserDetailsService userDetailsService ) {
     Assert.notNull( userDetailsService );
@@ -98,6 +103,16 @@ public class PentahoSamlUserDetailsService implements SAMLUserDetailsService, Us
   @Override
   public Object loadUserBySAML( SAMLCredential credential ) throws UsernameNotFoundException {
 
+    if ( credential == null || credential.getNameID() == null || credential.getNameID().getValue() == null ) {
+      throw new UsernameNotFoundException( "invalid/null SAMLCredential" );
+    }
+
+    String username = credential.getNameID().getValue();
+
+    if ( isReservedUsername( username ) ) {
+      throw new UsernameNotFoundException( "SAML authentication is not allowed for reserved user '" + username + "'" );
+    }
+
     if ( getUserDetailsService() instanceof SAMLUserDetailsService ) {
       // inner UserDetailsService is also an implementation of SAMLUserDetailsService ? Great!
       // In that case we can also delegate any incoming loadUserBySAML() calls
@@ -110,16 +125,10 @@ public class PentahoSamlUserDetailsService implements SAMLUserDetailsService, Us
         throw new UsernameNotFoundException( credential.getRemoteEntityID() );
       }
 
-      return ( (SAMLUserDetailsService) getUserDetailsService() ).loadUserBySAML( credential );
+      return userDetails;
     }
 
     // default UserDetail build, using as reference the passed SAMLCredential
-
-    if ( credential == null || credential.getNameID() == null || credential.getNameID().getValue() == null ) {
-      throw new UsernameNotFoundException( "invalid/null SAMLCredential" );
-    }
-
-    String username = credential.getNameID().getValue();
 
     return loadUserByUsername( username );
   }
@@ -173,7 +182,7 @@ public class PentahoSamlUserDetailsService implements SAMLUserDetailsService, Us
     Collection<? extends GrantedAuthority> newAuthorities = ensureDefaultRole( oldAuthorities );
 
     return new User( user.getUsername(), ( (user.getPassword() != null) ? user.getPassword() : "N/A"), user.isEnabled(),
-        user.isAccountNonExpired(), user.isCredentialsNonExpired(), user.isAccountNonExpired(), newAuthorities );
+        user.isAccountNonExpired(), user.isCredentialsNonExpired(), user.isAccountNonLocked(), newAuthorities );
   }
 
   private Collection<? extends GrantedAuthority> ensureDefaultRole(
@@ -239,6 +248,30 @@ public class PentahoSamlUserDetailsService implements SAMLUserDetailsService, Us
 
   public void setCreateDetailsOnUsernameNotFoundException( boolean createDetailsOnUsernameNotFoundException ) {
     this.createDetailsOnUsernameNotFoundException = createDetailsOnUsernameNotFoundException;
+  }
+
+  /**
+   * @param reservedUsernames comma-separated list of local usernames that cannot authenticate through SAML;
+   *                          empty or null disables the check
+   */
+  public void setReservedUsernames( String reservedUsernames ) {
+    this.reservedUsernames = toUsernameSet( reservedUsernames );
+  }
+
+  protected boolean isReservedUsername( String username ) {
+    return reservedUsernames.contains( username.trim().toLowerCase( Locale.ROOT ) );
+  }
+
+  private static Set<String> toUsernameSet( String commaSeparatedUsernames ) {
+    Set<String> usernames = new HashSet<>();
+    if ( commaSeparatedUsernames != null ) {
+      for ( String username : commaSeparatedUsernames.split( "," ) ) {
+        if ( !username.trim().isEmpty() ) {
+          usernames.add( username.trim().toLowerCase( Locale.ROOT ) );
+        }
+      }
+    }
+    return usernames;
   }
 
   private Class getSS2UserDetailsServiceClass( Object ss2UserDetailsServiceImpl ) {

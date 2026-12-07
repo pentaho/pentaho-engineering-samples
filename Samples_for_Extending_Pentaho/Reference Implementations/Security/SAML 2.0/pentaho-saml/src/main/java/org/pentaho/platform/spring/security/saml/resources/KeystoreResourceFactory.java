@@ -13,7 +13,7 @@ import java.util.Map;
  */
 public class KeystoreResourceFactory {
 
-  private static final Logger logger = LoggerFactory.getLogger( MetadataResourceFactory.class );
+  private static final Logger logger = LoggerFactory.getLogger( KeystoreResourceFactory.class );
 
   private Map<String, String> resourceMap = new HashMap<String, String>();
 
@@ -94,7 +94,22 @@ public class KeystoreResourceFactory {
       }
     }
 
+    if ( isBundledKeystore( resource ) ) {
+      logger.error( "The SAML keystore in use is the sample keystore bundled with this plugin ( '"
+          + getClasspathResourceFallback() + "' ). Its private keys and passwords are publicly known. "
+          + "Configure saml.keystore.url, saml.keystore.filesystem or saml.keystore.classpath with your own keystore." );
+    }
+
     return resource;
+  }
+
+  protected boolean isBundledKeystore( Resource resource ) {
+    if ( !( resource instanceof org.springframework.core.io.ClassPathResource ) || getClasspathResourceFallback() == null ) {
+      return false;
+    }
+    // ClassPathResource strips the leading '/'
+    String bundled = new org.springframework.core.io.ClassPathResource( getClasspathResourceFallback() ).getPath();
+    return bundled.equals( ( (org.springframework.core.io.ClassPathResource) resource ).getPath() );
   }
 
 
