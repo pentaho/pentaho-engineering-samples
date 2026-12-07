@@ -38,9 +38,17 @@
 
       <!-- END IMPORTANT NOTE -->
 
-      <cm:property name="saml.valid.response.interval.in.secs" value="86400" /> <!-- 1 day in secs -->
+      <!-- clock skew ( in secs ) tolerated on every SAML time check: IssueInstant, NotBefore/NotOnOrAfter, AuthnInstant.
+           Keep it small; it extends how long a captured SAML Response remains usable -->
+      <cm:property name="saml.valid.response.interval.in.secs" value="120" />
       
       <cm:property name="saml.max.authentication.age.in.secs" value="7200" /> <!-- default to 2 hours in seconds -->
+
+      <!-- accept SAML Responses that were not requested by this server ( IdP-initiated SSO ) -->
+      <cm:property name="saml.idp.unsolicited.response.enabled" value="false" />
+
+      <!-- comma-separated local usernames that can never be logged into through a SAML NameID ( case-insensitive ) -->
+      <cm:property name="saml.reserved.usernames" value="admin,system,super,pentahoRepoAdmin" />
 
       <!-- ========================== -->
       <!-- metadata providers         -->
@@ -308,6 +316,7 @@
     <property name="samlUserDetailsService" ref="samlUserDetailsService" />
     <property name="samlId" value="${saml.id}" />
     <property name="createDetailsOnUsernameNotFoundException" value="${create.user.details.not.found.in.authorization.provider}" />
+    <property name="reservedUsernames" value="${saml.reserved.usernames}" />
   </bean>
 
   <bean id="userRoleList" class="org.pentaho.platform.spring.security.saml.PentahoSamlUserRoleListService" activation="eager">
@@ -618,6 +627,7 @@
               <property name="idpDiscoveryEnabled" value="${saml.discovery.idp.enabled}"/>
               <property name="requireLogoutRequestSigned" value="${ensure.outgoing.logout.request.signed}"/>
               <property name="requireLogoutResponseSigned" value="${ensure.outgoing.logout.response.signed}"/>
+              <property name="supportUnsolicitedResponse" value="${saml.idp.unsolicited.response.enabled}"/>
             </bean>
           </argument>
         </bean>
@@ -647,19 +657,24 @@
     </argument>
   </bean>
 
+  <!-- Signature and replay checks shared by both assertion consumers -->
+  <bean id="samlAssertionValidator" class="org.pentaho.platform.spring.security.saml.websso.SamlAssertionValidator" />
+
   <!-- SAML 2.0 WebSSO Assertion Consumer -->
-  <bean id="webSSOprofileConsumer" class="org.springframework.security.saml.websso.WebSSOProfileConsumerImpl">
+  <bean id="webSSOprofileConsumer" class="org.pentaho.platform.spring.security.saml.websso.PentahoWebSSOProfileConsumer">
     <property name="responseSkew" value="${saml.valid.response.interval.in.secs}" />
     <property name="metadata" ref="metadata" />
     <property name="processor" ref="processor" />
     <property name="maxAuthenticationAge" value="${saml.max.authentication.age.in.secs}" />
+    <property name="assertionValidator" ref="samlAssertionValidator" />
   </bean>
 
   <!-- SAML 2.0 Holder-of-Key WebSSO Assertion Consumer -->
-  <bean id="hokWebSSOprofileConsumer" class="org.springframework.security.saml.websso.WebSSOProfileConsumerHoKImpl">
+  <bean id="hokWebSSOprofileConsumer" class="org.pentaho.platform.spring.security.saml.websso.PentahoWebSSOProfileConsumerHoK">
     <property name="responseSkew" value="${saml.valid.response.interval.in.secs}" />
     <property name="metadata" ref="metadata" />
     <property name="processor" ref="processor" />
+    <property name="assertionValidator" ref="samlAssertionValidator" />
   </bean>
 
   <!-- SAML 2.0 Web SSO profile -->

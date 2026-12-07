@@ -16,6 +16,9 @@ import org.pentaho.platform.proxy.api.IProxyFactory;
 import org.pentaho.platform.spring.security.saml.groups.PentahoSamlNativeUserDetailsService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.authentication.AccountExpiredException;
+import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.LockedException;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -38,6 +41,8 @@ public class PentahoSamlUserDetailsService implements SAMLUserDetailsService, Us
 
   private static final String PROVIDER_NAME = "providerName";
 
+  public static final String DEFAULT_RESERVED_USERNAMES = "admin,system,super,pentahoRepoAdmin";
+
   private UserDetailsService userDetailsService;
   private String selectedAuthorizationProvider;
 
@@ -45,6 +50,9 @@ public class PentahoSamlUserDetailsService implements SAMLUserDetailsService, Us
   private PentahoSamlNativeUserDetailsService samlUserDetailsService;
   private String samlId;
   private boolean createDetailsOnUsernameNotFoundException = false;
+
+  // Local accounts that must never be reachable through a SAML NameID ( compared case-insensitively )
+  private Set<String> reservedUsernames = toUsernameSet( DEFAULT_RESERVED_USERNAMES );
 
   public PentahoSamlUserDetailsService( UserDetailsService userDetailsService ) {
     Assert.notNull( userDetailsService );
@@ -109,10 +117,22 @@ public class PentahoSamlUserDetailsService implements SAMLUserDetailsService, Us
   @Override
   public Object loadUserBySAML( SAMLCredential credential ) throws UsernameNotFoundException {
 
+    if ( credential == null || credential.getNameID() == null || credential.getNameID().getValue() == null ) {
+      throw new UsernameNotFoundException( "invalid/null SAMLCredential" );
+    }
+
+    String username = credential.getNameID().getValue();
+
+    if ( isReservedUsername( username ) ) {
+      throw new UsernameNotFoundException( "SAML authentication is not allowed for reserved user '" + username + "'" );
+    }
+
+    Object userDetails;
+
     if ( getUserDetailsService() instanceof SAMLUserDetailsService ) {
       // inner UserDetailsService is also an implementation of SAMLUserDetailsService ? Great!
       // In that case we can also delegate any incoming loadUserBySAML() calls
-      Object userDetails = ( (SAMLUserDetailsService) getUserDetailsService() ).loadUserBySAML( credential );
+      userDetails = ( (SAMLUserDetailsService) getUserDetailsService() ).loadUserBySAML( credential );
       if ( userDetails == null ) {
         logger.warn(
             "Got a null from calling the method loadUserBySAML( SAMLCredential credential ) of UserDetailsService: "
@@ -120,19 +140,36 @@ public class PentahoSamlUserDetailsService implements SAMLUserDetailsService, Us
                 + ". This is an interface violation beacuse it is specified that loadUserByUsername method should never return null. Throwing a UsernameNotFoundException." );
         throw new UsernameNotFoundException( credential.getRemoteEntityID() );
       }
-
-      return ( (SAMLUserDetailsService) getUserDetailsService() ).loadUserBySAML( credential );
+    } else {
+      // default UserDetail build, using as reference the passed SAMLCredential
+      userDetails = loadUserByUsername( username );
     }
 
-    // default UserDetail build, using as reference the passed SAMLCredential
-
-    if ( credential == null || credential.getNameID() == null || credential.getNameID().getValue() == null ) {
-      throw new UsernameNotFoundException( "invalid/null SAMLCredential" );
+    if ( userDetails instanceof UserDetails ) {
+      checkSamlLoginAllowed( (UserDetails) userDetails );
     }
 
-    String username = credential.getNameID().getValue();
+    return userDetails;
+  }
 
-    return loadUserByUsername( username );
+  /**
+   * Checks applied only when a user logs in through SAML ( spring-security-saml does not check the account status ).
+   * The resolved username is checked as well as the NameID, as providers may resolve aliases to a reserved account.
+   */
+  private void checkSamlLoginAllowed( UserDetails user ) {
+    if ( isReservedUsername( user.getUsername() ) ) {
+      throw new UsernameNotFoundException(
+          "SAML authentication is not allowed for reserved user '" + user.getUsername() + "'" );
+    }
+    if ( !user.isEnabled() ) {
+      throw new DisabledException( "User '" + user.getUsername() + "' is disabled" );
+    }
+    if ( !user.isAccountNonLocked() ) {
+      throw new LockedException( "User '" + user.getUsername() + "' is locked" );
+    }
+    if ( !user.isAccountNonExpired() ) {
+      throw new AccountExpiredException( "User '" + user.getUsername() + "' has expired" );
+    }
   }
 
   @Override
@@ -184,7 +221,7 @@ public class PentahoSamlUserDetailsService implements SAMLUserDetailsService, Us
     Collection<? extends GrantedAuthority> newAuthorities = ensureDefaultRole( oldAuthorities );
 
     return new User( user.getUsername(), ( (user.getPassword() != null) ? user.getPassword() : "N/A"), user.isEnabled(),
-        user.isAccountNonExpired(), user.isCredentialsNonExpired(), user.isAccountNonExpired(), newAuthorities );
+        user.isAccountNonExpired(), user.isCredentialsNonExpired(), user.isAccountNonLocked(), newAuthorities );
   }
 
   private Collection<? extends GrantedAuthority> ensureDefaultRole(
@@ -250,6 +287,40 @@ public class PentahoSamlUserDetailsService implements SAMLUserDetailsService, Us
 
   public void setCreateDetailsOnUsernameNotFoundException( boolean createDetailsOnUsernameNotFoundException ) {
     this.createDetailsOnUsernameNotFoundException = createDetailsOnUsernameNotFoundException;
+  }
+
+  /**
+   * @param reservedUsernames comma-separated list of local usernames that cannot authenticate through SAML;
+   *                          empty or null disables the check
+   */
+  public void setReservedUsernames( String reservedUsernames ) {
+    this.reservedUsernames = toUsernameSet( reservedUsernames );
+  }
+
+  protected boolean isReservedUsername( String username ) {
+    if ( username == null ) {
+      return false;
+    }
+    String normalized = username.trim().toLowerCase( Locale.ROOT );
+    return reservedUsernames.contains( normalized ) || reservedUsernames.contains( stripTenant( normalized ) );
+  }
+
+  // Pentaho tenant-qualified principal ids look like '<name>-/<tenant path>' ( or '_' as alternate delimiter )
+  private static String stripTenant( String principalId ) {
+    int index = Math.max( principalId.lastIndexOf( "-/" ), principalId.lastIndexOf( "_/" ) );
+    return index > 0 ? principalId.substring( 0, index ) : principalId;
+  }
+
+  private static Set<String> toUsernameSet( String commaSeparatedUsernames ) {
+    Set<String> usernames = new HashSet<>();
+    if ( commaSeparatedUsernames != null ) {
+      for ( String username : commaSeparatedUsernames.split( "," ) ) {
+        if ( !username.trim().isEmpty() ) {
+          usernames.add( username.trim().toLowerCase( Locale.ROOT ) );
+        }
+      }
+    }
+    return usernames;
   }
 
   private Class getSS2UserDetailsServiceClass( Object ss2UserDetailsServiceImpl ) {
